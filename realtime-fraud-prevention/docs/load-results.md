@@ -46,7 +46,11 @@ Swap usage was zero before and after the completed run. The OpenSearch process r
 - `pipeline-load-20261030T135248Z`: filesystem checkpoint run with 2 GiB application heap passes the old checkpoint-size boundary, then OOMs during the 5,000 tier. Partial checked cases and resource samples are retained as capacity evidence, excluded from completed-ladder timing. A reconstructed used wrapper matches its recorded source SHA-256.
 - `pipeline-load-20261030T135956Z`: same input/policies and filesystem checkpoints, application heap 4 GiB; all 92,750 cases pass and become searchable. ExitOnOutOfMemoryError makes future failed trials terminate promptly.
 
-Filesystem checkpoint storage changes snapshot persistence, not the heap state backend or the dedup rule. The 5 MiB failure is demonstrated with the actual state operator, not a mock. The toy standalone streaming runner's default checkpoint storage is not silently changed by this experiment-only setting.
+Filesystem checkpoint storage changes snapshot persistence, not the heap state backend or the dedup rule. The 5 MiB failure is demonstrated with the actual state operator, not a mock. At the time of this experiment, the toy standalone streaming runner retained its default checkpoint storage. A November 29, 2026 follow-up reproduced the same 13,167,916-byte failure using `KafkaPaymentCepJob.environment()` and then explicitly configured that entry point to use filesystem checkpoints too. That code change does not alter the recorded experiment results; its new regression verification is separate.
+
+### Standalone runner follow-up — November 29, 2026
+
+Andrew ran `./mvnw -B -ntp test` from `java/` with Java 21 after the entry-point fix and logger cleanup. The run finished at 12:37:12 America/Chicago with BUILD SUCCESS: 11 JUnit methods discovered, 10 passed, zero failures/errors, and the opt-in Kafka integration method skipped. Both checkpoint-storage tests passed: the experiment configuration and the normal streaming entry point each saved and restored Admission state beyond 5 MiB and rejected a duplicate payment after restoration. All 26 event-time fixtures matched their expected cases and rejections. This follow-up did not run external Kafka/OpenSearch integration or repeat the load benchmark.
 
 ## Raw evidence and reproduction
 

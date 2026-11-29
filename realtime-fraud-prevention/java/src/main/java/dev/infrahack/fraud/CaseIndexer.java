@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 
 /** Bounded projection. Persist content conflicts before committing; publication/permanent failures stop the batch. */
 public final class CaseIndexer {
-    private static final Logger LOG = LoggerFactory.getLogger(CaseIndexer.class);
+    private static final Logger logger = LoggerFactory.getLogger(CaseIndexer.class);
     private static final int MAX_BULK_BYTES = 1_048_576;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private final URI index;
@@ -48,7 +48,7 @@ public final class CaseIndexer {
         if (args.length < 6 || args.length > 7) throw new IllegalArgumentException("bootstrap case-topic group endpoint index max-records [conflict-topic]");
         var indexer = new CaseIndexer(URI.create(args[3]), args[4]);
         indexer.consume(args[0], args[1], args[2], Integer.parseInt(args[5]), args.length == 7 ? args[6] : args[1] + "-conflicts");
-        LOG.info("indexing completed: {}", indexer.stats());
+        logger.info("indexing completed: {}", indexer.stats());
     }
 
     public void consume(String bootstrap, String topic, String group, int maxRecords) throws Exception {
@@ -160,7 +160,7 @@ public final class CaseIndexer {
                         conflicts++;
                         handler.persist(pending.get(i), stored);
                         quarantined++;
-                        LOG.error("immutable case conflict quarantined: {}", value.path("case_id").asText());
+                        logger.error("immutable case conflict quarantined: {}", value.path("case_id").asText());
                     } else duplicates++;
                 } else if (status == 429 || status >= 500) retry.add(pending.get(i));
                 else throw new IOException("permanent bulk failure: " + item);
