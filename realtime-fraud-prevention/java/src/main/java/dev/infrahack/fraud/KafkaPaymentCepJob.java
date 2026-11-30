@@ -7,8 +7,8 @@ import java.time.Instant;
 import java.util.List;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
-import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.CheckpointingOptions;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.RestartStrategyOptions;
 import org.apache.flink.connector.base.DeliveryGuarantee;
 import org.apache.flink.connector.kafka.sink.KafkaRecordSerializationSchema;
@@ -38,11 +38,15 @@ public final class KafkaPaymentCepJob {
         env.execute("Payment CEP: " + args[3]);
     }
 
+    /** Single source for snapshot storage: the runner and the load benchmark differ only by directory. */
+    static Configuration checkpointConfig(Path directory) {
+        return new Configuration()
+            .set(CheckpointingOptions.CHECKPOINT_STORAGE, "filesystem")
+            .set(CheckpointingOptions.CHECKPOINTS_DIRECTORY, directory.toAbsolutePath().toUri().toString());
+    }
+
     static StreamExecutionEnvironment environment() {
-        var config = new Configuration();
-        config.set(CheckpointingOptions.CHECKPOINT_STORAGE, "filesystem");
-        config.set(CheckpointingOptions.CHECKPOINTS_DIRECTORY,
-            Path.of(System.getProperty("fraud.checkpoints.dir", "target/checkpoints")).toAbsolutePath().toUri().toString());
+        var config = checkpointConfig(Path.of(System.getProperty("fraud.checkpoints.dir", "target/checkpoints")));
         config.set(RestartStrategyOptions.RESTART_STRATEGY, "fixed-delay");
         config.set(RestartStrategyOptions.RESTART_STRATEGY_FIXED_DELAY_ATTEMPTS, 1);
         config.set(RestartStrategyOptions.RESTART_STRATEGY_FIXED_DELAY_DELAY, Duration.ofSeconds(1));

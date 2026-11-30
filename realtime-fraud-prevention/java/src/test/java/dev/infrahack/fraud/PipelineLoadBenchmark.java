@@ -15,11 +15,6 @@ import org.apache.kafka.common.TopicPartition;
 
 /** One open-loop load ladder over the real Kafka/CEP/create-only projection. */
 public final class PipelineLoadBenchmark {
-    static org.apache.flink.configuration.Configuration checkpointConfig(Path directory) {
-        return new org.apache.flink.configuration.Configuration()
-            .set(org.apache.flink.configuration.CheckpointingOptions.CHECKPOINT_STORAGE, "filesystem")
-            .set(org.apache.flink.configuration.CheckpointingOptions.CHECKPOINTS_DIRECTORY, directory.toAbsolutePath().toUri().toString());
-    }
     static final int WARMUP_SECONDS = 50, STAGE_SECONDS = 60;
     static final int[] RATES = {100, 1000, 5000};
     static final int TOTAL = (100 * WARMUP_SECONDS + Arrays.stream(RATES).sum() * STAGE_SECONDS) / 4;
@@ -119,7 +114,7 @@ public final class PipelineLoadBenchmark {
         try (var in = PipelineLoadBenchmark.class.getResourceAsStream("/case-index-mapping.json")) { mapping = (ObjectNode) PaymentJson.JSON.readTree(in); }
         RetrievalBenchmark.call("PUT", "/" + index, mapping);
         var env = KafkaPaymentCepJob.environment(); env.getConfig().setAutoWatermarkInterval(100);
-        env.configure(checkpointConfig(output.resolve("checkpoints")));
+        env.configure(KafkaPaymentCepJob.checkpointConfig(output.resolve("checkpoints")));
         var input = env.fromSource(KafkaPaymentCepJob.source(bootstrap, rawTopic, namespace, false), KafkaPaymentCepJob.watermarks(45000), "load-raw").uid("kafka-payments-v1");
         long base = System.currentTimeMillis();
         var streams = PaymentCep.build(input, base - 600000, namespace);
