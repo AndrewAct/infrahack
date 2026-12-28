@@ -1,302 +1,55 @@
 # Simple Object Storage
 
-A focused backend project for modeling immutable object versions, role-based
-access, and checksum-based duplicate discovery.
+[English](#english) · [中文](#中文)
 
-The goal is not to reproduce a commercial cloud storage product. It is to build
-the smallest system that makes the important data-modeling decisions explicit,
-testable, and defensible under scale.
+## English
 
-## Status
+Simple Object Storage is a Java library for versioned binary objects with object-level access control. Each object has a stable UUID, a name, and one owner. Editing appends an immutable version, so a reader can retrieve both the latest content and any earlier version.
 
-Design in progress. The Java directory contains a framework-free source and test
-package skeleton modeled after the repository's other Java modules. The domain
-model and tests have not been implemented yet.
+- `VIEWER` can read. `EDITOR` can also append. `ADMIN` can also manage grants, inspect access, and search for duplicates. The owner always has `ADMIN` access. Each role is a set of permissions, and each operation checks the one permission it needs instead of comparing roles.
+- Direct grants and group grants add up: a user may perform an operation when any of their grants permits it. The service can page through a user's accessible objects, an object's grants, or the individual users who can access it.
+- Duplicate discovery uses the latest version of a source object and can match an older version of another object. The caller must administer the source and be able to read each result. A SHA-256 match identifies a candidate.
 
-## Problem
+### Run
 
-Store objects with:
+From the repository root, with JDK 17 or newer.
 
-- a stable identifier;
-- a human-readable name;
-- exactly one owner;
-- immutable content versions;
-- a checksum for each version;
-- object-scoped access roles.
-
-Users must be able to discover every object they can access. Authorized users must
-also be able to discover who can access a given object without embedding an
-unbounded user list inside the object record.
-
-## Requirements
-
-### Object lifecycle
-
-- Create an object with its first version.
-- Read an object or a specific historical version.
-- Edit content by appending a new version; existing versions never change.
-- Retain version history so any previous state can be read.
-- Find possible duplicate content by checksum.
-
-### Access roles
-
-Roles are scoped to an object:
-
-| Role | Capabilities |
-| --- | --- |
-| `VIEWER` | Read object metadata and content. |
-| `EDITOR` | All viewer capabilities and append a new version. |
-| `ADMIN` | All editor capabilities, manage access, and search for duplicate content. |
-
-The owner is separate from the access role. Ownership is singular and stable in
-the first version of this project; ownership transfer is out of scope.
-
-### Access queries
-
-- List all objects accessible to a user, with pagination.
-- List the users or groups that can access an object, with pagination.
-- Resolve both direct user grants and grants inherited through groups.
-
-## Scope
-
-Assume an effectively unbounded backing disk. Bucket hierarchy, directories,
-physical file paths, replication, multipart upload, storage placement, and blob
-transport are intentionally out of scope. The implementation may keep small
-content values in-process while the module focuses on metadata and authorization.
-
-Authentication is also out of scope. APIs receive an already authenticated user
-identifier and perform authorization.
-
-This is an object-oriented design exercise, not a web-service implementation.
-Spring, database adapters, dependency injection frameworks, and build-tool
-configuration are unnecessary for the core solution. Persistence and HTTP API
-sections below describe system boundaries and query implications rather than
-required implementation work.
-
-## Proposed domain model
-
-```mermaid
-erDiagram
-    USER ||--o{ STORED_OBJECT : owns
-    STORED_OBJECT ||--|{ OBJECT_VERSION : contains
-    USER ||--o{ GROUP_MEMBERSHIP : joins
-    ACCESS_GROUP ||--o{ GROUP_MEMBERSHIP : contains
-    STORED_OBJECT ||--o{ ACCESS_GRANT : protects
-    USER o|--o{ ACCESS_GRANT : receives_directly
-    ACCESS_GROUP o|--o{ ACCESS_GRANT : receives_as_group
-
-    USER {
-        uuid id PK
-        string display_name
-    }
-
-    STORED_OBJECT {
-        uuid id PK
-        string name
-        uuid owner_id FK
-        uuid current_version_id FK
-        timestamp created_at
-    }
-
-    OBJECT_VERSION {
-        uuid id PK
-        uuid object_id FK
-        long version_number
-        bytes content
-        string checksum_algorithm
-        string checksum
-        uuid created_by FK
-        timestamp created_at
-    }
-
-    ACCESS_GROUP {
-        uuid id PK
-        string name
-    }
-
-    GROUP_MEMBERSHIP {
-        uuid group_id FK
-        uuid user_id FK
-    }
-
-    ACCESS_GRANT {
-        uuid object_id FK
-        enum principal_type
-        uuid principal_id
-        enum role
-    }
+```bash
+cd simple-object-storage/java/simpleobjectstorage
+javac --release 17 -d out $(find src -name '*.java')
+java -cp out io.infrahack.simpleobjectstorage.Main
+java -cp out io.infrahack.simpleobjectstorage.service.ObjectStorageServiceTest
+java -cp out io.infrahack.simpleobjectstorage.StorageLoadDemo 8 160000
 ```
 
-`ACCESS_GRANT.principal_id` refers to either a user or a group according to
-`principal_type`. The application must validate that the referenced principal
-exists because a conventional foreign key cannot enforce a polymorphic reference.
-If that tradeoff becomes undesirable, direct-user grants and group grants can be
-split into separate tables.
+The demo reads the original `draft` after an editor has appended `published`, then shows both access directions and one duplicate candidate. The tests cover eight scenarios, including concurrent appends and every role calling every object operation. The load demo reports throughput and p50/p95/p99 for one and eight workers.
 
-## Key decisions
+Start with `Main`, then follow `ObjectStorageService` into `ObjectCatalog` for versions and `AccessIndex` for permissions. The implementation uses in-process bytes and metadata, and accepts already-authenticated user IDs from the caller. State lasts for the lifetime of the service.
 
-### A version is the snapshot
+[Design](docs/design.md) · [Validation and JFR](docs/validation.md)
 
-There is no separate `Snapshot` entity. Each `OBJECT_VERSION` is an immutable
-snapshot of one object at one point in time. Introducing another entity would
-duplicate identity and lifecycle without adding behavior.
+## 中文
 
-The relationship points from versions to their logical object. The object record
-does not own an in-memory list of every version. `current_version_id` is a
-convenient read pointer; appending a version inserts a new row and advances this
-pointer in one transaction.
+Simple Object Storage 是一个 Java 库，提供二进制对象的版本管理和对象级权限。每个对象有稳定的 UUID、名称和唯一 owner。编辑时追加一个不可变版本，因此可以读取最新内容，也可以读取任意历史版本。
 
-### Access is a relation, not an object field
+- `VIEWER` 可以读取，`EDITOR` 还可以追加版本，`ADMIN` 还可以管理授权、查看访问关系和查重。Owner 始终具有 `ADMIN` 权限。每个角色是一组权限，操作只检查自己需要的那项权限，不比较角色高低。
+- 用户同时获得直接授权与所属组的授权时，权限取并集：任一授权给出所需权限即可。可以分页列出用户能访问的对象、对象上的授权，或能访问该对象的所有用户。
+- 查重以源对象的最新版为准，可以匹配另一个对象的历史版本。调用者需要是源对象的管理员，并且能读取每个候选对象。SHA-256 相同的对象是候选。
 
-An object does not contain `List<User>`. Access is a many-to-many relationship
-represented by grants. Groups reduce repeated grants for users who share the same
-policy, while direct grants preserve exceptions.
+### 运行
 
-At large scale, listing a billion object records and filtering them in application
-memory is not viable. Access queries start from the requesting user's direct
-principal plus group memberships, then use indexed grant records to find object
-identifiers. The reverse query starts from the object identifier and expands its
-granted principals only when needed.
+从仓库根目录执行，需要 JDK 17 或更新版本。
 
-Initial relational indexes:
-
-- `UNIQUE (object_id, version_number)` on versions;
-- `(checksum_algorithm, checksum)` on versions;
-- `UNIQUE (group_id, user_id)` and `(user_id, group_id)` on memberships;
-- `UNIQUE (object_id, principal_type, principal_id)` on grants;
-- `(principal_type, principal_id, object_id)` for user-to-object lookup;
-- `(object_id, principal_type, principal_id)` for object-to-principal lookup.
-
-At much larger scale, grants can be partitioned by principal for the primary
-"objects accessible to this user" query. If both query directions must remain
-fast, separate materialized access indexes may be justified, accepting additional
-write complexity and consistency work.
-
-### Content is immutable
-
-Editors never update version content in place. A successful edit:
-
-1. authorizes the caller as `EDITOR` or `ADMIN`;
-2. computes or validates the checksum;
-3. allocates the next version number;
-4. inserts an immutable version;
-5. atomically advances the object's current-version pointer.
-
-Concurrent edits must not produce the same version number or silently overwrite
-each other. The first implementation will use a transaction plus the unique
-version constraint and define whether a conflict is retried or returned to the
-caller.
-
-### Checksums identify candidates, not absolute equality
-
-Checksums are stored on versions because content changes across versions. A
-checksum index makes duplicate discovery efficient, but matching hashes are only
-duplicate candidates. A strict implementation should also compare algorithm,
-content length, and ultimately bytes when collision-free equality is required.
-
-## API sketch
-
-```text
-POST   /objects
-GET    /objects/{objectId}
-GET    /objects/{objectId}/versions
-GET    /objects/{objectId}/versions/{versionNumber}
-POST   /objects/{objectId}/versions
-
-GET    /users/{userId}/objects?cursor=...
-GET    /objects/{objectId}/access?cursor=...
-PUT    /objects/{objectId}/grants/{principalType}/{principalId}
-DELETE /objects/{objectId}/grants/{principalType}/{principalId}
-
-GET    /duplicates?algorithm=SHA-256&checksum=...
+```bash
+cd simple-object-storage/java/simpleobjectstorage
+javac --release 17 -d out $(find src -name '*.java')
+java -cp out io.infrahack.simpleobjectstorage.Main
+java -cp out io.infrahack.simpleobjectstorage.service.ObjectStorageServiceTest
+java -cp out io.infrahack.simpleobjectstorage.StorageLoadDemo 8 160000
 ```
 
-Every collection endpoint is paginated. API names may change after the domain
-model is exercised in code.
+Demo 中编辑者追加 `published` 后，仍然能读到原来的 `draft`，随后会展示两个方向的权限查询和一个查重候选。测试包含 8 个场景，覆盖并发追加，并让每个角色逐一调用每个对象操作。负载程序会输出 1 个和 8 个线程下的吞吐量及 p50/p95/p99。
 
-## Correctness invariants
+代码可以从 `Main` 读起，沿着 `ObjectStorageService` 进入负责版本的 `ObjectCatalog` 和负责权限的 `AccessIndex`。内容和元数据保存在进程内，调用方传入已认证的用户 ID。服务实例退出时，数据随之消失。
 
-- Every object has exactly one owner.
-- Every object has at least one version.
-- Version numbers are unique and monotonically increasing within an object.
-- Published versions are immutable.
-- `current_version_id` belongs to the same object and identifies its latest
-  committed version.
-- Only editors and admins can append versions.
-- Only admins can modify grants or run duplicate discovery.
-- A grant has exactly one valid principal and one role.
-- Access returned for a user is the union of direct and group grants.
-
-## Failure modes to exercise
-
-- Two editors append a version concurrently.
-- A version insert succeeds but advancing the current pointer fails.
-- The same create or edit request is retried.
-- A group membership changes while an access query is running.
-- A grant references a deleted principal.
-- A supplied checksum does not match the content.
-- A duplicate search returns a very large result set.
-- Authorization is checked against stale cached membership data.
-
-## Implementation plan
-
-### Phase 1 — in-memory vertical slice
-
-- Implement value types, entities, repositories, and authorization rules.
-- Support create, read, append-version, grant, and the two access-query directions.
-- Add focused unit tests for role boundaries, immutability, and concurrent edits.
-
-### Phase 2 — relational persistence
-
-- Add a relational schema, migrations, constraints, and the indexes above.
-- Keep domain interfaces independent of the database adapter.
-- Add integration tests for transactions and representative query plans.
-
-### Phase 3 — measurable scale
-
-- Generate skewed memberships, grants, objects, and version histories.
-- Benchmark the user-to-object query, reverse access lookup, version append, and
-  checksum lookup.
-- Record p50/p95/p99 latency, rows examined, throughput, and database size.
-- Use the measurements to decide whether partitioning or materialized indexes are
-  warranted.
-
-### Phase 4 — operability
-
-- Add structured audit logs for version and grant changes.
-- Expose latency, authorization-denial, conflict, and saturation metrics.
-- Document retry behavior, consistency guarantees, and recovery procedures.
-
-## Quality gates
-
-Before calling a phase complete:
-
-- unit and integration tests pass;
-- role boundaries have negative tests;
-- concurrency invariants have a reproducible test;
-- important queries have inspected execution plans;
-- benchmark workload and results are documented;
-- implemented behavior and known gaps are reflected here.
-
-## Project layout
-
-```text
-simple-object-storage/
-  README.md
-  java/
-    simpleobjectstorage/
-      README.md
-      src/
-        main/java/io/infrahack/simpleobjectstorage/
-          exception/
-          model/
-          repository/
-          service/
-        test/java/io/infrahack/simpleobjectstorage/
-          model/
-          repository/
-          service/
-```
-
-Language-specific implementation details and commands will live under the Java
-directory. This root README remains the shared problem statement and design record.
+[设计](docs/design.md) · [验证与 JFR](docs/validation.md)

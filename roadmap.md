@@ -10,3 +10,4 @@ This roadmap records completed InfraHack milestones. Keep entries short, dated, 
 - [x] Java concurrency kitchen experiments — JDK 25 monitor/CAS correctness, CopyOnWrite snapshots, bounded platform/virtual-thread load, and 13 tests (October 24, 2026)
 
 - [x] Java kitchen meal readiness — independent futures, atomic assigned-rider claims, and timeout/interruption tests (November 8, 2026)
+- [x] Simple Object Storage (Java) — immutable versions, indexed user and group grants, and checksum lookup (December 10, 2026)
